@@ -37,7 +37,7 @@ def test_values_are_converted_to_mm(run_dir, tmp_path):
     expected_last = VELOCITY_M_PER_YEAR * 1000 * 24 / 365.25
     assert np.allclose(points["D20220125"], expected_last, atol=1e-4)
     # CRLB 0.1 rad -> wavelength / (4 pi) * 0.1 in mm
-    assert np.allclose(points["D20220113_std"], WAVELENGTH / (4 * np.pi) * 0.1 * 1000)
+    assert np.allclose(points["D20220113_crlb"], WAVELENGTH / (4 * np.pi) * 0.1 * 1000)
     # dem_error is not available in this run and therefore left out
     assert "dem_error" not in points.columns
 
@@ -55,9 +55,9 @@ def test_all_pixels_includes_unmasked_but_not_pixels_without_position(run_dir, t
 def test_excluded_groups_are_left_out(run_dir, tmp_path):
     output = tmp_path / "out.parquet"
     export_points(find_run_outputs(run_dir), output, WAVELENGTH,
-                  excluded=["displacement_std", "model", "phase_linking"])
+                  excluded=["displacement_crlb", "model", "phase_linking"])
     columns = set(gpd.read_parquet(output).columns)
-    assert "D20220113_std" not in columns and "mean_velocity" not in columns
+    assert "D20220113_crlb" not in columns and "mean_velocity" not in columns
     assert "similarity" not in columns and "D20220113" in columns
 
 

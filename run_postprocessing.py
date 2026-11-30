@@ -9,7 +9,7 @@ Usage:
   python run_postprocessing.py --run-dir <pipeline work_dir> --area-name vienna
   python run_postprocessing.py --run-dir <dir> --output-dir <folder>
   python run_postprocessing.py --run-dir <dir> --all-pixels
-  python run_postprocessing.py --run-dir <dir> --exclude displacement_std
+  python run_postprocessing.py --run-dir <dir> --exclude displacement_crlb
 """
 
 import argparse

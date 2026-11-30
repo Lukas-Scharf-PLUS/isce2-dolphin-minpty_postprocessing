@@ -132,7 +132,7 @@ the point geometry are always written. Points are in WGS84 longitude/latitude
 | `model` | `mean_velocity`, `mean_velocity_std`, `acceleration`, `acceleration_std`, `seasonality`, `seasonality_std`, `season_peak_doy`, `season_peak_doy_std`, `rmse` | fitted, see below |
 | `model_coherence` | `model_temporal_coherence` | fitted, see below |
 | `displacement` | `D<YYYYMMDD>` (mm, positive toward the satellite) | MintPy's final time series |
-| `displacement_std` | `D<YYYYMMDD>_std` (mm) | `dolphin/interferograms/crlb_<date>.tif` |
+| `displacement_crlb` | `D<YYYYMMDD>_crlb` (mm) | `dolphin/interferograms/crlb_<date>.tif` |
 
 A column whose source file is missing is left out with a warning. You can also exclude
 single columns by name, for example `--exclude similarity`.
@@ -151,8 +151,13 @@ Notes on some columns:
   measure. When the pipeline ran with `inversion: dolphin`, both are dolphin's.
 - **`velocity_mintpy`** is MintPy's linear fit of the final time series. `mean_velocity`
   adds seasonal terms when the series spans more than a year, so the two differ slightly.
-- **`D<date>_std`** comes from dolphin's Cramér-Rao lower bound (CRLB) and covers phase
-  linking only. Unwrapping, atmospheric and correction errors are not included.
+- **`D<date>_crlb`** is dolphin's Cramér-Rao lower bound (CRLB) on the standard
+  deviation of the phase-linked phase, converted to mm. It is not a standard deviation
+  of `D<date>`: it is the lowest uncertainty an ideal estimator could reach, computed
+  from the estimated coherence (which is biased high for few looks), so the actual
+  uncertainty is larger. Unwrapping, reference-point, atmospheric and MintPy
+  correction errors are not included. Use it to rank or compare pixels, not as an
+  error bar.
 - **`height`** is above the WGS84 ellipsoid, because the pipeline converts the DEM.
   It is the DEM height, not corrected by `dem_error`.
 - **`los_east`, `los_north`, `los_up`** form the unit vector from the ground to the

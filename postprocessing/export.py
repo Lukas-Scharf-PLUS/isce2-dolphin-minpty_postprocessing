@@ -30,7 +30,7 @@ from rasterio.windows import Window
 
 from postprocessing.attributes import (
     DISPLACEMENT,
-    DISPLACEMENT_STD,
+    DISPLACEMENT_CRLB,
     MODEL,
     MODEL_COHERENCE,
     DEM_ERROR_SUBPIXEL,
@@ -39,7 +39,7 @@ from postprocessing.attributes import (
     SUBPIXEL,
     Attribute,
     displacement_column,
-    displacement_std_column,
+    displacement_crlb_column,
     select_attributes,
 )
 from postprocessing.run_outputs import Layer, RunOutputs
@@ -158,7 +158,7 @@ def _available_attributes(selected: list[Attribute], layers: dict[str, Layer],
         if attribute.name == DEM_ERROR_SUBPIXEL:
             return range_spacing_known and all(
                 source in layers for source in DEM_ERROR_SUBPIXEL_SOURCES)
-        if attribute.group == DISPLACEMENT_STD:
+        if attribute.group == DISPLACEMENT_CRLB:
             return crlb_usable
         if attribute.group in (DISPLACEMENT, MODEL, MODEL_COHERENCE) or attribute.name in (
                 "point_id", "row", "col", "lon", "lat"):
@@ -402,10 +402,10 @@ def export_points(
                 if names & MODEL_COLUMNS:
                     columns |= estimate_model_parameters(outputs.dates, displacement_mm,
                                                          wavelength_m, seasonal)
-                if names & {displacement_std_column(date) for date in outputs.dates}:
+                if names & {displacement_crlb_column(date) for date in outputs.dates}:
                     for date in outputs.dates:
                         crlb = reader.rows(Layer(outputs.crlb_files[date]), first, last)
-                        columns[displacement_std_column(date)] = crlb[rows, cols] * radians_to_mm
+                        columns[displacement_crlb_column(date)] = crlb[rows, cols] * radians_to_mm
 
                 absolute_rows = rows + first
                 columns |= {"point_id": absolute_rows.astype(np.int64) * width + cols,
