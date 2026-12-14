@@ -39,13 +39,45 @@ def write_h5(path, datasets, attributes=None):
     return path
 
 
-def write_tif(path, values):
+def write_tif(path, values, nodata=None):
     """Write a one-band GeoTIFF without georeferencing (radar grid)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(path, "w", driver="GTiff", height=values.shape[0], width=values.shape[1],
-                       count=1, dtype=values.dtype) as raster:
+                       count=1, dtype=values.dtype, nodata=nodata) as raster:
         raster.write(values, 1)
     return path
+
+
+CONNCOMP_NODATA = 65535
+# Pixel unreliable in two interferograms, pixel with no data in one of them.
+UNRELIABLE_TWICE = (2, 3)
+NODATA_ONCE = (4, 1)
+CLOSURE_AMBIGUITY_AT_UNRELIABLE = 5
+
+
+def add_unwrapping_output(run_dir):
+    """Add dolphin's connected components (3 interferograms) and MintPy's closure count.
+
+    Pixel UNRELIABLE_TWICE has label 0 in two interferograms, pixel NODATA_ONCE
+    is no-data in one. Label 2 in the third interferogram is a second, valid
+    component. An ``.unw.tif`` next to them must not be counted.
+    """
+    unwrapped = run_dir / "dolphin" / "unwrapped"
+    labels = {
+        "20220101_20220113": np.ones(SHAPE, np.uint16),
+        "20220113_20220125": np.ones(SHAPE, np.uint16),
+        "20220101_20220125": np.full(SHAPE, 2, np.uint16),
+    }
+    labels["20220101_20220113"][UNRELIABLE_TWICE] = 0
+    labels["20220113_20220125"][UNRELIABLE_TWICE] = 0
+    labels["20220113_20220125"][NODATA_ONCE] = CONNCOMP_NODATA
+    for pair, values in labels.items():
+        write_tif(unwrapped / f"{pair}.unw.conncomp.tif", values, nodata=CONNCOMP_NODATA)
+    write_tif(unwrapped / "20220101_20220113.unw.tif", np.zeros(SHAPE, np.float32))
+
+    closure = np.zeros(SHAPE, np.float32)
+    closure[UNRELIABLE_TWICE] = CLOSURE_AMBIGUITY_AT_UNRELIABLE
+    write_h5(run_dir / "mintpy" / "numTriNonzeroIntAmbiguity.h5", {"mask": closure})
 
 
 @pytest.fixture

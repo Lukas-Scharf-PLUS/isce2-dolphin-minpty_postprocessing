@@ -297,6 +297,8 @@ def collect_metadata(outputs: RunOutputs, area_name: str | None = None,
                 "excluded": sorted(excluded or []),
                 "all_pixels": all_pixels,
                 "seasonal_terms_fitted": bool(seasonal_terms_supported(dates)),
+                # The maximum possible conncomp_zero_count.
+                "conncomp_interferograms": len(outputs.conncomp_files),
             },
         },
         "run": {

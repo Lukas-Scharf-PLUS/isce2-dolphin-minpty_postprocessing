@@ -6,9 +6,11 @@ mask (``maskTempCoh.h5``) are written; ``all_pixels`` writes every pixel with a
 valid position, with the mask as a column to filter later.
 
 The grid is read in blocks of rows, so the whole area never has to fit in
-memory. The EGMS-style model is fitted in the same loop. The output goes to
-``<output>.partial`` first and is renamed at the end, so an interrupted run
-never leaves a file that looks complete.
+memory. The EGMS-style model is fitted in the same loop. ``conncomp_zero_count``
+reads every connected-component raster of dolphin once (about 3 minutes for 1,233
+interferograms on the full Vienna scene); leave it out with ``--exclude unwrapping``.
+The output goes to ``<output>.partial`` first and is renamed at the end, so an
+interrupted run never leaves a file that looks complete.
 """
 
 import json
@@ -29,6 +31,7 @@ from rasterio.errors import NotGeoreferencedWarning
 from rasterio.windows import Window
 
 from postprocessing.attributes import (
+    CONNCOMP_ZERO_COUNT,
     DISPLACEMENT,
     DISPLACEMENT_CRLB,
     MODEL,
@@ -131,6 +134,60 @@ def _crlb_usable(outputs: RunOutputs, reader: _LayerReader) -> bool:
     )
 
 
+def _raster_shape(path: Path) -> tuple[int, int]:
+    """Return the (rows, columns) of a GeoTIFF, closing it again."""
+    with rasterio.open(path) as source:
+        return source.shape
+
+
+def _conncomp_usable(outputs: RunOutputs) -> bool:
+    """True if dolphin's connected-component rasters exist and are on the time series grid."""
+    if not outputs.conncomp_files:
+        return False
+    wrong_shape = [path.name for path in outputs.conncomp_files
+                   if _raster_shape(path) != outputs.shape]
+    if wrong_shape:
+        logger.warning("%d connected-component rasters (e.g. %s) do not have the time series "
+                       "shape %s.", len(wrong_shape), wrong_shape[0], outputs.shape)
+        return False
+    return True
+
+
+def count_unreliable_components(conncomp_files: list[Path], first: int, last: int) -> np.ndarray:
+    """Count, per pixel, the interferograms in which its unwrapping is unreliable.
+
+    A pixel is unreliable in an interferogram if its connected component label
+    is 0 or no-data (e.g. a masked pixel). This is the same rule the pipeline
+    uses when it gives the labels to MintPy, whose ``maskConnComp.h5``
+    (``conncomp_ok``) is 0 as soon as one interferogram is unreliable.
+
+    Each file is opened and closed again for every block of rows: a run has
+    over a thousand interferograms, more than the usual limit of open files.
+
+    Parameters
+    ----------
+    conncomp_files : list[Path]
+        dolphin's ``*.unw.conncomp.tif`` rasters, all on the same grid.
+    first, last : int
+        Read rows ``first..last-1``.
+
+    Returns
+    -------
+    np.ndarray
+        Count per pixel, shape (last - first, columns), as float64 like the
+        other layers of a block.
+    """
+    count = None
+    for path in conncomp_files:
+        with rasterio.open(path) as source:
+            labels = source.read(1, window=Window(0, first, source.width, last - first))
+            unreliable = labels == 0
+            if source.nodata is not None:
+                unreliable |= labels == source.nodata
+        count = unreliable.astype(np.int32) if count is None else count + unreliable
+    return count.astype(np.float64)
+
+
 def _without_unused_subpixel(selected: list[Attribute], layers: dict[str, Layer]) -> list[Attribute]:
     """Drop the sub-pixel columns if the run has no sub-pixel output at all.
 
@@ -146,11 +203,14 @@ def _without_unused_subpixel(selected: list[Attribute], layers: dict[str, Layer]
 
 
 def _available_attributes(selected: list[Attribute], layers: dict[str, Layer],
-                          crlb_usable: bool, range_spacing_known: bool) -> list[Attribute]:
+                          crlb_usable: bool, range_spacing_known: bool,
+                          conncomp_usable: bool) -> list[Attribute]:
     """Drop the selected columns whose sources are missing; warn about them."""
     selected = _without_unused_subpixel(selected, layers)
 
     def is_available(attribute: Attribute) -> bool:
+        if attribute.name == CONNCOMP_ZERO_COUNT:
+            return conncomp_usable
         if attribute.name in LOS_COLUMNS:
             return all(source in layers for source in LOS_SOURCES)
         if attribute.name in SHIFT_COLUMNS:
@@ -348,10 +408,17 @@ def export_points(
                 raise ExportError(
                     "MintPy's mask (maskTempCoh.h5) is missing. Use --all-pixels to "
                     "write every pixel without it.")
+            selected_attributes = select_attributes(outputs.dates, excluded)
+            # Only check the connected-component rasters (opens each one) if the column is wanted.
+            conncomp_wanted = CONNCOMP_ZERO_COUNT in {a.name for a in selected_attributes}
             attributes = _available_attributes(
-                select_attributes(outputs.dates, excluded), layers, _crlb_usable(outputs, reader),
-                range_spacing_known=outputs.full_range_pixel_size_m is not None)
+                selected_attributes, layers, _crlb_usable(outputs, reader),
+                range_spacing_known=outputs.full_range_pixel_size_m is not None,
+                conncomp_usable=conncomp_wanted and _conncomp_usable(outputs))
             names = {attribute.name for attribute in attributes}
+            if CONNCOMP_ZERO_COUNT in names:
+                logger.info("Counting unreliable connected components in %d interferograms.",
+                            len(outputs.conncomp_files))
             seasonal = seasonal_terms_supported(outputs.dates)
             if names & MODEL_COLUMNS and not seasonal:
                 logger.warning("The dates span less than one year. Fitting the models without "
@@ -394,6 +461,9 @@ def export_points(
                     columns[DEM_ERROR_SUBPIXEL] = dem_error_at_subpixel(
                         columns["dem_error"], columns["range_offset"],
                         columns["incidence_angle"], outputs.full_range_pixel_size_m)
+                if CONNCOMP_ZERO_COUNT in names:
+                    columns[CONNCOMP_ZERO_COUNT] = count_unreliable_components(
+                        outputs.conncomp_files, first, last)[rows, cols]
 
                 displacement_mm = (reader.timeseries_rows(outputs.timeseries_file, first, last)
                                    [:, rows, cols].T * MM_PER_M)

@@ -2,6 +2,7 @@
 
 import json
 
+from conftest import add_unwrapping_output
 from postprocessing.metadata import (
     build_output_name,
     collect_metadata,
@@ -34,3 +35,9 @@ def test_metadata_and_file_name(run_dir):
 def test_versions_fall_back_to_logs(run_dir):
     (run_dir / "logs" / "versions.json").unlink()
     assert read_pipeline_versions(run_dir)["dolphin"] == "0.42.8"
+
+
+def test_metadata_records_the_number_of_conncomp_interferograms(run_dir):
+    add_unwrapping_output(run_dir)
+    metadata = collect_metadata(find_run_outputs(run_dir))
+    assert metadata["settings"]["postprocessing"]["conncomp_interferograms"] == 3

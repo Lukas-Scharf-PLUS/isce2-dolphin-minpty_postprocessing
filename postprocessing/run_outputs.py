@@ -6,12 +6,13 @@ A run directory (the pipeline's ``paths.work_dir``) looks like this::
     ├── pipeline_config.yaml          copy of the pipeline config
     ├── logs/versions.json            software versions (newer pipeline versions)
     ├── isce/                         ISCE2 topsStack (SAFE_files.txt, reference/, baselines/)
-    ├── dolphin/                      dolphin work directory (interferograms/, dolphin.log)
+    ├── dolphin/                      dolphin work directory (interferograms/, unwrapped/, dolphin.log)
     ├── subpixel/                     optional: sub-pixel PS positions (pipeline step "subpixel")
     └── mintpy/                       MintPy work directory, radar coordinates
         ├── inputs/geometryRadar.h5   lat, lon, height, angles, shadow and water layers
         ├── timeseries*.h5            time series; the corrected ones add suffixes
         ├── velocity.h5, temporalCoherence.h5, maskTempCoh.h5, ...
+        └── numTriNonzeroIntAmbiguity.h5  triplets that do not close after unwrapping
 
 Everything is in **radar coordinates** on dolphin's output grid: MintPy's files
 and dolphin's rasters have the same shape, pixel for pixel. Every pixel gets its
@@ -41,6 +42,11 @@ CRLB_PATTERN = re.compile(r"crlb_(?P<date>\d{8})")
 MINTPY_DIRECTORY = "mintpy"
 DOLPHIN_DIRECTORY = "dolphin"
 INTERFEROGRAM_DIRECTORY = "interferograms"
+UNWRAPPED_DIRECTORY = "unwrapped"
+# dolphin's connected-component labels, one raster per unwrapped interferogram.
+CONNCOMP_SUFFIX = ".unw.conncomp.tif"
+# Written by MintPy's quick_overview step (the pipeline runs it in every mode).
+CLOSURE_AMBIGUITY_FILE = "numTriNonzeroIntAmbiguity.h5"
 SUBPIXEL_DIRECTORY = "subpixel"
 # Column name -> GeoTIFF written by the pipeline's subpixel step (on dolphin's output grid).
 SUBPIXEL_FILES = {
@@ -103,6 +109,9 @@ class RunOutputs:
         Optional single-layer sources, by column name (see export.py).
     crlb_files : dict[datetime.date, Path]
         dolphin's per-date CRLB rasters; may be empty.
+    conncomp_files : list[Path]
+        dolphin's connected-component rasters, one per unwrapped interferogram;
+        may be empty.
     full_range_pixel_size_m : float or None
         Slant-range spacing of the full-resolution SLC samples in meters, i.e.
         the unit of the sub-pixel ``range_offset``. None if unknown.
@@ -115,6 +124,7 @@ class RunOutputs:
     shape: tuple[int, int]
     layers: dict[str, Layer] = field(default_factory=dict)
     crlb_files: dict[datetime.date, Path] = field(default_factory=dict)
+    conncomp_files: list[Path] = field(default_factory=list)
     full_range_pixel_size_m: float | None = None
 
     @property
@@ -240,6 +250,27 @@ def find_crlb_files(interferogram_dir: Path) -> dict[datetime.date, Path]:
     return dict(sorted(crlb_files.items()))
 
 
+def find_conncomp_files(unwrapped_dir: Path) -> list[Path]:
+    """Find dolphin's connected-component rasters ``<date1>_<date2>.unw.conncomp.tif``.
+
+    Parameters
+    ----------
+    unwrapped_dir : Path
+        dolphin's ``unwrapped/`` directory.
+
+    Returns
+    -------
+    list[Path]
+        The rasters sorted by name; empty if the directory does not exist.
+    """
+    if not unwrapped_dir.is_dir():
+        return []
+    return sorted(
+        path for path in unwrapped_dir.glob(f"*{CONNCOMP_SUFFIX}")
+        if DATE_PAIR_PATTERN.fullmatch(path.name.removesuffix(CONNCOMP_SUFFIX))
+    )
+
+
 def _h5_layer(path: Path, dataset: str) -> Layer | None:
     """Return a Layer if the HDF5 file exists and has the dataset, else None."""
     if not path.is_file():
@@ -311,6 +342,7 @@ def find_run_outputs(run_dir: Path, timeseries_file: Path | None = None) -> RunO
         "mask_temporal_coherence": _h5_layer(mintpy_dir / "maskTempCoh.h5", "mask"),
         "conncomp_ok": _h5_layer(mintpy_dir / "maskConnComp.h5", "mask"),
         "num_inverted_ifgrams": _h5_layer(mintpy_dir / "numInvIfgram.h5", "mask"),
+        "closure_ambiguity_count": _first_dataset_layer(mintpy_dir / CLOSURE_AMBIGUITY_FILE),
         "phase_linking_coherence": _h5_layer(mintpy_dir / "dolphinTemporalCoherence.h5",
                                              "temporalCoherence"),
         "velocity_mintpy": _h5_layer(mintpy_dir / "velocity.h5", "velocity"),
@@ -337,5 +369,6 @@ def find_run_outputs(run_dir: Path, timeseries_file: Path | None = None) -> RunO
         shape=shape,
         layers=layers,
         crlb_files=find_crlb_files(interferogram_dir) if interferogram_dir.is_dir() else {},
+        conncomp_files=find_conncomp_files(run_dir / DOLPHIN_DIRECTORY / UNWRAPPED_DIRECTORY),
         full_range_pixel_size_m=read_full_range_pixel_size(timeseries_file),
     )

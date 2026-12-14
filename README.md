@@ -124,6 +124,7 @@ the point geometry are always written. Points are in WGS84 longitude/latitude
 | `geometry` | `height`, `incidence_angle`, `azimuth_angle`, `los_east`, `los_north`, `los_up`, `shadow_layover` | `geometryRadar.h5` (`los_*` computed) |
 | `water` | `water_fraction`, `is_water` | `geometryRadar.h5` (only with a water mask in the pipeline) |
 | `mintpy_quality` | `temporal_coherence`, `avg_spatial_coherence`, `mask_temporal_coherence`, `conncomp_ok`, `num_inverted_ifgrams` | `temporalCoherence.h5`, `avgSpatialCoh.h5`, `maskTempCoh.h5`, `maskConnComp.h5`, `numInvIfgram.h5` |
+| `unwrapping` | `conncomp_zero_count`, `closure_ambiguity_count` | `dolphin/unwrapped/*.unw.conncomp.tif` (counted), `numTriNonzeroIntAmbiguity.h5` |
 | `phase_linking` | `phase_linking_coherence`, `similarity`, `shp_count` | `dolphinTemporalCoherence.h5`, `dolphin/interferograms/` |
 | `persistent_scatterers` | `is_ps`, `amp_dispersion` | `dolphin/interferograms/ps_mask_looked.tif`, `amp_dispersion_looked.tif` |
 | `subpixel` | `lon_subpixel`, `lat_subpixel`, `height_subpixel`, `shift_east`, `shift_north`, `dem_error_subpixel`, `range_offset`, `azimuth_offset`, `range_offset_std`, `azimuth_offset_std`, `subpixel_valid_dates`, `subpixel_on_peak` | `subpixel/*.tif` (only if the pipeline's optional `subpixel` step ran; `shift_*` and `dem_error_subpixel` computed) |
@@ -158,6 +159,25 @@ Notes on some columns:
   uncertainty is larger. Unwrapping, reference-point, atmospheric and MintPy
   correction errors are not included. Use it to rank or compare pixels, not as an
   error bar.
+- **Unwrapping quality.** `conncomp_ok` is all or nothing: one unreliable interferogram
+  out of more than a thousand sets it to 0 (on the full Vienna scene that removes 23 % of
+  the points). The two `unwrapping` columns are counts, so you can see *how* unreliable a
+  pixel was and compare runs. On the full Vienna scene (`full_reference`, 2026-12-14) a
+  softer limit did **not** pay off: even one unreliable interferogram raised the share of
+  points that jump against their neighbours from 0.3 % to about 8 %, so `conncomp_ok = 1`
+  (= `conncomp_zero_count = 0`) remained the better filter there.
+  - `conncomp_zero_count`: in how many of dolphin's unwrapped interferograms the pixel
+    has connected component 0 (the unwrapper could not rule out a cycle error there) or
+    no data. 0 means `conncomp_ok` would be 1, apart from interferograms MintPy left out
+    of its network. The number of interferograms counted is in the metadata
+    (`settings.postprocessing.conncomp_interferograms`). Computing it reads every
+    connected-component raster once: about 3 minutes for 1,233 interferograms on the full
+    Vienna scene. `--exclude unwrapping` skips it.
+  - `closure_ambiguity_count`: MintPy's count of interferogram triplets whose unwrapped
+    phases do not add up (`numTriNonzeroIntAmbiguity.h5`, written by MintPy's
+    `quick_overview` step). Phase-linked interferograms close exactly before unwrapping,
+    so every such triplet contains an unwrapping error. dolphin's time-series inversion
+    can still absorb some of them, so a non-zero count is a risk, not a proven error.
 - **`height`** is above the WGS84 ellipsoid, because the pipeline converts the DEM.
   It is the DEM height, not corrected by `dem_error`.
 - **`los_east`, `los_north`, `los_up`** form the unit vector from the ground to the
@@ -214,7 +234,7 @@ metadata = json.loads(pq.read_schema(path).metadata[b"insar_processing"])
 | `product` | sensor, missions, track, direction, swaths, polarization, area, all dates, reference date, **reference point** (pixel and lat/lon) | MintPy time series attributes, ISCE2 logs |
 | `software` | ISCE2, dolphin, MintPy and pipeline versions; this code's commit and libraries | `logs/versions.json` (older runs: dolphin and MintPy logs) |
 | `inputs` | every SLC with its satellite, orbit file and orbit type (`POEORB`/`RESORB`), count per orbit type, DEM file and its vertical datum, water mask file | ISCE2 unpack logs, `pipeline_config.yaml` |
-| `settings` | the complete pipeline config, the complete dolphin config, the MintPy template, the time series file used, the radar grid, the export options | run directory, command line |
+| `settings` | the complete pipeline config, the complete dolphin config, the MintPy template, the time series file used, the radar grid, the export options, the number of connected-component rasters counted | run directory, command line |
 | `run` | processing time (UTC) and every environment variable starting with `INSAR_RUN_` | system clock, environment |
 
 `inputs.orbit_types` shows at a glance whether any date used a restituted orbit
@@ -228,7 +248,9 @@ file it used for each SAFE, and that is read instead.
 2. **Collect the metadata** (`postprocessing/metadata.py`) and build the file name.
 3. **Block loop** (`postprocessing/export.py`). The radar grid is read in blocks of
    rows. The selected pixels become points, and the time-series model is fitted in
-   the same loop.
+   the same loop. For `conncomp_zero_count`, each block also reads the same rows from
+   every connected-component raster; the files are opened per block and closed
+   again, because a run has more interferograms than the usual open-file limit.
 4. **Writing.** The file is written to `<output>.partial` and renamed only after
    success, so a crash never leaves a file that looks complete.
 

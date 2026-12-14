@@ -4,9 +4,17 @@ import geopandas as gpd
 import numpy as np
 import pytest
 
-from conftest import VELOCITY_M_PER_YEAR
+from conftest import (
+    CLOSURE_AMBIGUITY_AT_UNRELIABLE,
+    NODATA_ONCE,
+    UNRELIABLE_TWICE,
+    VELOCITY_M_PER_YEAR,
+    add_unwrapping_output,
+    write_tif,
+)
 from postprocessing.export import (
     ExportError,
+    count_unreliable_components,
     dem_error_at_subpixel,
     export_points,
     los_unit_vector,
@@ -184,3 +192,60 @@ def test_dem_error_subpixel_needs_mintpys_dem_error(run_dir, tmp_path):
 def test_dem_error_at_subpixel_formula():
     result = dem_error_at_subpixel(np.array([1.0]), np.array([-0.5]), np.array([60.0]), 2.33)
     assert result[0] == pytest.approx(1.0 + 0.5 * 2.33 * 0.5)
+
+
+def _point(points, pixel):
+    """Return the row of the point at radar pixel (row, col)."""
+    return points[(points["row"] == pixel[0]) & (points["col"] == pixel[1])].iloc[0]
+
+
+def test_unwrapping_counts_are_written(run_dir, tmp_path):
+    add_unwrapping_output(run_dir)
+    output = tmp_path / "out.parquet"
+    export_points(find_run_outputs(run_dir), output, WAVELENGTH)
+    points = gpd.read_parquet(output)
+
+    assert _point(points, UNRELIABLE_TWICE)["conncomp_zero_count"] == 2
+    assert _point(points, NODATA_ONCE)["conncomp_zero_count"] == 1
+    assert _point(points, UNRELIABLE_TWICE)["closure_ambiguity_count"] == \
+        CLOSURE_AMBIGUITY_AT_UNRELIABLE
+    others = points[~points["row"].isin([UNRELIABLE_TWICE[0], NODATA_ONCE[0]])]
+    assert (others["conncomp_zero_count"] == 0).all()
+    assert (others["closure_ambiguity_count"] == 0).all()
+    assert str(points["conncomp_zero_count"].dtype) == "int16"
+
+
+def test_unwrapping_group_can_be_excluded(run_dir, tmp_path):
+    add_unwrapping_output(run_dir)
+    output = tmp_path / "out.parquet"
+    export_points(find_run_outputs(run_dir), output, WAVELENGTH, excluded=["unwrapping"])
+    columns = set(gpd.read_parquet(output).columns)
+    assert not columns & {"conncomp_zero_count", "closure_ambiguity_count"}
+
+
+def test_runs_without_unwrapping_output_leave_the_columns_out(run_dir, tmp_path):
+    output = tmp_path / "out.parquet"
+    export_points(find_run_outputs(run_dir), output, WAVELENGTH)
+    columns = set(gpd.read_parquet(output).columns)
+    assert not columns & {"conncomp_zero_count", "closure_ambiguity_count"}
+
+
+def test_conncomp_rasters_on_another_grid_are_left_out(run_dir, tmp_path, caplog):
+    add_unwrapping_output(run_dir)
+    write_tif(run_dir / "dolphin" / "unwrapped" / "20220101_20220201.unw.conncomp.tif",
+              np.ones((3, 3), np.uint16))
+    output = tmp_path / "out.parquet"
+    export_points(find_run_outputs(run_dir), output, WAVELENGTH)
+    columns = set(gpd.read_parquet(output).columns)
+    assert "conncomp_zero_count" not in columns and "closure_ambiguity_count" in columns
+    assert any("connected-component" in record.message for record in caplog.records)
+
+
+def test_count_unreliable_components_reads_only_the_requested_rows(run_dir):
+    add_unwrapping_output(run_dir)
+    files = find_run_outputs(run_dir).conncomp_files
+    count = count_unreliable_components(files, UNRELIABLE_TWICE[0], NODATA_ONCE[0] + 1)
+    assert count.shape == (NODATA_ONCE[0] + 1 - UNRELIABLE_TWICE[0], 5)
+    assert count[0, UNRELIABLE_TWICE[1]] == 2
+    assert count[-1, NODATA_ONCE[1]] == 1
+    assert count.sum() == 3

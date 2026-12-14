@@ -45,6 +45,7 @@ POSITION = "position"
 GEOMETRY = "geometry"
 WATER = "water"
 MINTPY_QUALITY = "mintpy_quality"
+UNWRAPPING = "unwrapping"
 PHASE_LINKING = "phase_linking"
 PERSISTENT_SCATTERERS = "persistent_scatterers"
 SUBPIXEL = "subpixel"
@@ -95,6 +96,18 @@ FIXED_ATTRIBUTES = (
               "1 if the pixel is in a valid connected component (maskConnComp.h5)."),
     Attribute("num_inverted_ifgrams", MINTPY_QUALITY, pa.float32(), "",
               "Number of interferograms used for this pixel in the network inversion."),
+    # How reliable the unwrapping was. Unlike conncomp_ok (all or nothing), these
+    # are counts, so a softer threshold can be chosen when filtering.
+    Attribute("conncomp_zero_count", UNWRAPPING, pa.int16(), "",
+              "Number of dolphin's unwrapped interferograms in which the pixel has connected "
+              "component 0 (unwrapping unreliable) or no data. 0 = reliable in every "
+              "interferogram; the number of interferograms counted is in the metadata "
+              "(settings.postprocessing.conncomp_interferograms)."),
+    Attribute("closure_ambiguity_count", UNWRAPPING, pa.int32(), "",
+              "Number of interferogram triplets whose unwrapped phases do not close (non-zero "
+              "integer ambiguity of the closure phase; MintPy's numTriNonzeroIntAmbiguity.h5). "
+              "Phase-linked interferograms close exactly before unwrapping, so each such "
+              "triplet contains an unwrapping error. 0 = consistent."),
     Attribute("phase_linking_coherence", PHASE_LINKING, pa.float32(), "",
               "dolphin's phase linking temporal coherence."),
     Attribute("similarity", PHASE_LINKING, pa.float32(), "",
@@ -178,6 +191,8 @@ ALWAYS_WRITTEN = {POINT_ID}
 SHIFT_COLUMNS = ("shift_east", "shift_north")
 # DEM error at the sub-pixel position, computed from dem_error, range_offset and incidence_angle.
 DEM_ERROR_SUBPIXEL = "dem_error_subpixel"
+# Counted over all of dolphin's connected-component rasters, not read from one layer.
+CONNCOMP_ZERO_COUNT = "conncomp_zero_count"
 # Columns that need the time-series model fit.
 MODEL_COLUMNS = frozenset(
     attribute.name
