@@ -3,6 +3,7 @@
 import datetime
 
 import geopandas as gpd
+import h5py
 import numpy as np
 import pytest
 
@@ -15,6 +16,7 @@ from conftest import (
     write_tif,
 )
 from postprocessing import export
+from postprocessing.attributes import MODEL_COLUMNS
 from postprocessing.export import (
     ExportError,
     count_unreliable_components,
@@ -28,6 +30,10 @@ from postprocessing.run_outputs import find_run_outputs
 from postprocessing.timeseries_model import estimate_model_parameters
 
 WAVELENGTH = 0.05546576
+# Fitting fewer points at once changes the size of the matrix products, so BLAS
+# may use another code path and round the last digit differently (seen as 1e-16
+# differences on some CPUs). A wrong chunk would differ by far more than this.
+ROUNDING_TOLERANCE = 1e-9
 
 
 def test_masked_export_writes_only_pixels_in_mintpys_mask(run_dir, tmp_path):
@@ -269,15 +275,29 @@ def test_model_fit_in_chunks_gives_the_same_values():
                                                   chunk_points=5)
     assert whole.keys() == chunked.keys()
     for name in whole:
-        np.testing.assert_array_equal(chunked[name], whole[name], err_msg=name)
+        np.testing.assert_allclose(chunked[name], whole[name], rtol=ROUNDING_TOLERANCE,
+                                   atol=ROUNDING_TOLERANCE, err_msg=name)
 
 
 def test_export_with_small_model_chunks_writes_the_same_points(run_dir, tmp_path, monkeypatch):
     outputs = find_run_outputs(run_dir)
+    # The test run moves every pixel the same way. Scale each pixel differently,
+    # so a chunk written to the wrong points would change the model columns.
+    with h5py.File(outputs.timeseries_file, "r+") as file:
+        series = file["timeseries"]
+        series[...] = series[...] * np.arange(1, series[0].size + 1).reshape(series.shape[1:])
     export_points(outputs, tmp_path / "whole.parquet", WAVELENGTH)
     monkeypatch.setattr(export, "MODEL_CHUNK_POINTS", 4)  # the 25 points in 7 chunks
     export_points(outputs, tmp_path / "chunked.parquet", WAVELENGTH)
     whole = gpd.read_parquet(tmp_path / "whole.parquet")
     chunked = gpd.read_parquet(tmp_path / "chunked.parquet")
     assert whole["mean_velocity"].notna().all()
-    assert chunked.equals(whole)
+    assert list(chunked.columns) == list(whole.columns)
+    model_columns = [name for name in whole.columns if name in MODEL_COLUMNS]
+    other_columns = [name for name in whole.columns if name not in MODEL_COLUMNS]
+    assert model_columns
+    assert chunked[other_columns].equals(whole[other_columns])
+    for name in model_columns:
+        assert chunked[name].dtype == whole[name].dtype, name
+        np.testing.assert_allclose(chunked[name], whole[name], rtol=ROUNDING_TOLERANCE,
+                                   atol=ROUNDING_TOLERANCE, err_msg=name)

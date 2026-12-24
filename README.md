@@ -253,9 +253,12 @@ file it used for each SAFE, and that is read instead.
    block of 256 rows in the city has a million points or more. With 211 dates, a
    block like that needed over 16 GiB in one go, and the postprocess pod of the
    Argo workflow was killed. Every point is fitted on its own, so the chunks give
-   identical values. The rest of a block needs about 20 bytes per point and date
+   the same values. Only the last digit can differ (about 1e-16), because the
+   matrix products are smaller and BLAS may round them differently on some CPUs.
+   The rest of a block needs about 20 bytes per point and date
    (time series, CRLB, Arrow columns). A test with 256,000 points and 211 dates
-   peaked at 2.0 GB, compared with 4.7 GB before chunking, and wrote the same file.
+   peaked at 2.0 GB, compared with 4.7 GB before chunking, and wrote the same file
+   on the server.
    For `conncomp_zero_count`, each block also reads the same rows from
    every connected-component raster; the files are opened per block and closed
    again, because a run has more interferograms than the usual open-file limit.

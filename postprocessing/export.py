@@ -58,7 +58,8 @@ DEFAULT_BLOCK_ROWS = 256
 # date (measured): a dense block of 256 rows in the city has 1 million points or
 # more, which with 211 dates is over 15 GB at once. Chunks of 50,000 points need
 # about 0.75 GB (1.3 GB with 378 dates). Every point is fitted on its own, so the
-# chunks give the same values.
+# chunks give the same values; only the last digit can differ, because BLAS may
+# round a smaller matrix product differently on some CPUs.
 MODEL_CHUNK_POINTS = 50_000
 GEOMETRY_COLUMN = "geometry"
 GEOPARQUET_VERSION = "1.1.0"
@@ -375,7 +376,8 @@ def estimate_model_parameters_in_chunks(
 
     Same result as ``estimate_model_parameters`` on all points (each point is
     fitted on its own), but its memory no longer grows with the number of points
-    in a block (see ``MODEL_CHUNK_POINTS``).
+    in a block (see ``MODEL_CHUNK_POINTS``). On some CPUs the last digit can
+    differ, because BLAS may round a smaller matrix product differently.
 
     Parameters
     ----------
