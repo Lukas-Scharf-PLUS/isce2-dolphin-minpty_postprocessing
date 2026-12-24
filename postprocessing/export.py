@@ -6,7 +6,9 @@ mask (``maskTempCoh.h5``) are written; ``all_pixels`` writes every pixel with a
 valid position, with the mask as a column to filter later.
 
 The grid is read in blocks of rows, so the whole area never has to fit in
-memory. The EGMS-style model is fitted in the same loop. ``conncomp_zero_count``
+memory. The EGMS-style model is fitted in the same loop, in chunks of points,
+because a dense block of the city has a million points or more and the fits
+need several copies of their time series. ``conncomp_zero_count``
 reads every connected-component raster of dolphin once (about 3 minutes for 1,233
 interferograms on the full Vienna scene); leave it out with ``--exclude unwrapping``.
 The output goes to ``<output>.partial`` first and is renamed at the end, so an
@@ -51,6 +53,13 @@ from postprocessing.timeseries_model import estimate_model_parameters, seasonal_
 logger = logging.getLogger(__name__)
 
 DEFAULT_BLOCK_ROWS = 256
+# Points whose time-series model is fitted at once. The three fits, their residuals
+# and the complex phasors of the model coherence need about 70 bytes per point and
+# date (measured): a dense block of 256 rows in the city has 1 million points or
+# more, which with 211 dates is over 15 GB at once. Chunks of 50,000 points need
+# about 0.75 GB (1.3 GB with 378 dates). Every point is fitted on its own, so the
+# chunks give the same values.
+MODEL_CHUNK_POINTS = 50_000
 GEOMETRY_COLUMN = "geometry"
 GEOPARQUET_VERSION = "1.1.0"
 PARQUET_COMPRESSION = "zstd"
@@ -108,9 +117,30 @@ class _LayerReader:
         window = Window(0, first, source.width, last - first)
         return source.read(1, window=window, masked=True).astype(np.float64).filled(np.nan)
 
-    def timeseries_rows(self, path: Path, first: int, last: int) -> np.ndarray:
-        """Read rows of all dates of a MintPy time series: shape (dates, rows, cols)."""
-        return self._handle(path, True)["timeseries"][:, first:last].astype(np.float64)
+    def timeseries_points(self, path: Path, first: int, last: int,
+                          rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
+        """Read all dates of a MintPy time series at some pixels of rows ``first..last-1``.
+
+        The rows are read in the file's type (float32) and only the selected
+        pixels are converted to float64: converting the whole block first
+        would need twice the memory of the block for nothing.
+
+        Parameters
+        ----------
+        path : Path
+            MintPy time series file (dataset ``timeseries``).
+        first, last : int
+            Read rows ``first..last-1``.
+        rows, cols : np.ndarray
+            Pixels to keep, as row (relative to ``first``) and column indices.
+
+        Returns
+        -------
+        np.ndarray
+            float64, shape (dates, pixels).
+        """
+        block = self._handle(path, True)["timeseries"][:, first:last]
+        return block[:, rows, cols].astype(np.float64)
 
 
 def _usable_layers(outputs: RunOutputs, reader: _LayerReader) -> dict[str, Layer]:
@@ -337,6 +367,45 @@ def dem_error_at_subpixel(dem_error_m: np.ndarray, range_offset_samples: np.ndar
     return dem_error_m - range_offset_m * np.cos(np.deg2rad(incidence_deg))
 
 
+def estimate_model_parameters_in_chunks(
+    dates: list, displacement_mm: np.ndarray, wavelength_m: float, seasonal: bool,
+    chunk_points: int,
+) -> dict[str, np.ndarray]:
+    """Fit the EGMS-style models to at most ``chunk_points`` points at a time.
+
+    Same result as ``estimate_model_parameters`` on all points (each point is
+    fitted on its own), but its memory no longer grows with the number of points
+    in a block (see ``MODEL_CHUNK_POINTS``).
+
+    Parameters
+    ----------
+    dates : list[datetime.date]
+        All acquisition dates, sorted.
+    displacement_mm : np.ndarray
+        Displacement in mm, shape (points, dates). NaN marks missing values.
+    wavelength_m : float
+        Radar wavelength in meters.
+    seasonal : bool
+        Whether the models include annual terms (``seasonal_terms_supported``).
+    chunk_points : int
+        Largest number of points fitted at once.
+
+    Returns
+    -------
+    dict[str, np.ndarray]
+        One value per point for each model column, as ``estimate_model_parameters``.
+    """
+    point_count = displacement_mm.shape[0]
+    if point_count <= chunk_points:
+        return estimate_model_parameters(dates, displacement_mm, wavelength_m, seasonal)
+    chunks = [
+        estimate_model_parameters(dates, displacement_mm[start:start + chunk_points],
+                                  wavelength_m, seasonal)
+        for start in range(0, point_count, chunk_points)
+    ]
+    return {name: np.concatenate([chunk[name] for chunk in chunks]) for name in chunks[0]}
+
+
 def _selected_pixels(block: dict[str, np.ndarray], all_pixels: bool) -> np.ndarray:
     """Boolean mask of the pixels to write in one block of rows.
 
@@ -465,13 +534,17 @@ def export_points(
                     columns[CONNCOMP_ZERO_COUNT] = count_unreliable_components(
                         outputs.conncomp_files, first, last)[rows, cols]
 
-                displacement_mm = (reader.timeseries_rows(outputs.timeseries_file, first, last)
-                                   [:, rows, cols].T * MM_PER_M)
+                # Shape (points, dates). Scaled in place, so the series of the block
+                # are held only once.
+                displacement_mm = reader.timeseries_points(
+                    outputs.timeseries_file, first, last, rows, cols).T
+                displacement_mm *= MM_PER_M
                 for date, values in zip(outputs.dates, displacement_mm.T):
                     columns[displacement_column(date)] = values
                 if names & MODEL_COLUMNS:
-                    columns |= estimate_model_parameters(outputs.dates, displacement_mm,
-                                                         wavelength_m, seasonal)
+                    columns |= estimate_model_parameters_in_chunks(
+                        outputs.dates, displacement_mm, wavelength_m, seasonal,
+                        MODEL_CHUNK_POINTS)
                 if names & {displacement_crlb_column(date) for date in outputs.dates}:
                     for date in outputs.dates:
                         crlb = reader.rows(Layer(outputs.crlb_files[date]), first, last)

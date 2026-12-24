@@ -1,5 +1,7 @@
 """Tests for the GeoParquet export."""
 
+import datetime
+
 import geopandas as gpd
 import numpy as np
 import pytest
@@ -12,15 +14,18 @@ from conftest import (
     add_unwrapping_output,
     write_tif,
 )
+from postprocessing import export
 from postprocessing.export import (
     ExportError,
     count_unreliable_components,
     dem_error_at_subpixel,
+    estimate_model_parameters_in_chunks,
     export_points,
     los_unit_vector,
     shift_in_meters,
 )
 from postprocessing.run_outputs import find_run_outputs
+from postprocessing.timeseries_model import estimate_model_parameters
 
 WAVELENGTH = 0.05546576
 
@@ -249,3 +254,30 @@ def test_count_unreliable_components_reads_only_the_requested_rows(run_dir):
     assert count[0, UNRELIABLE_TWICE[1]] == 2
     assert count[-1, NODATA_ONCE[1]] == 1
     assert count.sum() == 3
+
+
+def test_model_fit_in_chunks_gives_the_same_values():
+    # Two years of 12-day dates, so the seasonal terms are fitted too.
+    dates = [datetime.date(2020, 1, 6) + datetime.timedelta(days=12 * i) for i in range(61)]
+    rng = np.random.default_rng(1)
+    # (points, dates) view of a (dates, points) array, as in export_points.
+    displacement_mm = rng.normal(size=(len(dates), 23)).T
+    displacement_mm[3, 10:20] = np.nan   # a point with gaps
+    displacement_mm[7, 5:] = np.nan      # a point with too few dates
+    whole = estimate_model_parameters(dates, displacement_mm, WAVELENGTH, True)
+    chunked = estimate_model_parameters_in_chunks(dates, displacement_mm, WAVELENGTH, True,
+                                                  chunk_points=5)
+    assert whole.keys() == chunked.keys()
+    for name in whole:
+        np.testing.assert_array_equal(chunked[name], whole[name], err_msg=name)
+
+
+def test_export_with_small_model_chunks_writes_the_same_points(run_dir, tmp_path, monkeypatch):
+    outputs = find_run_outputs(run_dir)
+    export_points(outputs, tmp_path / "whole.parquet", WAVELENGTH)
+    monkeypatch.setattr(export, "MODEL_CHUNK_POINTS", 4)  # the 25 points in 7 chunks
+    export_points(outputs, tmp_path / "chunked.parquet", WAVELENGTH)
+    whole = gpd.read_parquet(tmp_path / "whole.parquet")
+    chunked = gpd.read_parquet(tmp_path / "chunked.parquet")
+    assert whole["mean_velocity"].notna().all()
+    assert chunked.equals(whole)

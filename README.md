@@ -248,7 +248,15 @@ file it used for each SAFE, and that is read instead.
 2. **Collect the metadata** (`postprocessing/metadata.py`) and build the file name.
 3. **Block loop** (`postprocessing/export.py`). The radar grid is read in blocks of
    rows. The selected pixels become points, and the time-series model is fitted in
-   the same loop. For `conncomp_zero_count`, each block also reads the same rows from
+   the same loop, 50,000 points at a time (`MODEL_CHUNK_POINTS`). The chunks are
+   needed because the three fits use about 70 bytes per point and date, and a dense
+   block of 256 rows in the city has a million points or more. With 211 dates, a
+   block like that needed over 16 GiB in one go, and the postprocess pod of the
+   Argo workflow was killed. Every point is fitted on its own, so the chunks give
+   identical values. The rest of a block needs about 20 bytes per point and date
+   (time series, CRLB, Arrow columns). A test with 256,000 points and 211 dates
+   peaked at 2.0 GB, compared with 4.7 GB before chunking, and wrote the same file.
+   For `conncomp_zero_count`, each block also reads the same rows from
    every connected-component raster; the files are opened per block and closed
    again, because a run has more interferograms than the usual open-file limit.
 4. **Writing.** The file is written to `<output>.partial` and renamed only after
