@@ -62,10 +62,23 @@ Read the result with `geopandas.read_parquet(path)`, or open it in QGIS.
 ### Which pixels are written
 
 By default, only pixels in **MintPy's final mask** (`maskTempCoh.h5`) are written.
-That is MintPy's counterpart of dolphin's own masking. In this pipeline, the mask
-contains pixels that pass both MintPy's temporal coherence threshold and dolphin's
-phase-linking coherence threshold, and that lie in a valid connected component.
-Pixels masked as water before unwrapping fail the connected component test.
+That is MintPy's counterpart of dolphin's own masking. What the mask contains depends
+on the pipeline's `inversion` option:
+
+- **`inversion: dolphin`** (dolphin's time series is used, as in the full Vienna runs):
+  the mask is only dolphin's phase-linking temporal coherence
+  ≥ `mintpy.dolphin_temporal_coherence_threshold` (or `mintpy.networkInversion.minTempCoh`
+  if that is `null`). Unreliable unwrapping is **not** masked out. It is only flagged in
+  the `unwrapping` columns (`conncomp_ok`, `conncomp_zero_count`,
+  `closure_ambiguity_count`), so filter on them yourself.
+- **`inversion: mintpy`** (MintPy inverts dolphin's interferogram network): the mask
+  holds pixels that pass both MintPy's temporal coherence threshold
+  (`mintpy.networkInversion.minTempCoh`) and dolphin's
+  (`mintpy.dolphin_temporal_coherence_threshold`). With
+  `mintpy.networkInversion.maskDataset: connectComponent`, MintPy also leaves out every
+  interferogram in which a pixel has connected component 0. A pixel with component 0
+  everywhere, such as water masked before unwrapping, gets no solution and is not in
+  the mask.
 
 `--all-pixels` writes every pixel with a valid position. The mask is still
 written as the column `mask_temporal_coherence`, so you can filter later.
