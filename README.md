@@ -175,7 +175,8 @@ Notes on some columns:
     Vienna scene. `--exclude unwrapping` skips it.
   - `closure_ambiguity_count`: MintPy's count of interferogram triplets whose unwrapped
     phases do not add up (`numTriNonzeroIntAmbiguity.h5`, written by MintPy's
-    `quick_overview` step). Phase-linked interferograms close exactly before unwrapping,
+    `quick_overview` step; in dolphin mode the pipeline runs only that count, as
+    `mintpy/closure_count`). Phase-linked interferograms close exactly before unwrapping,
     so every such triplet contains an unwrapping error. dolphin's time-series inversion
     can still absorb some of them, so a non-zero count is a risk, not a proven error.
 - **`height`** is above the WGS84 ellipsoid, because the pipeline converts the DEM.

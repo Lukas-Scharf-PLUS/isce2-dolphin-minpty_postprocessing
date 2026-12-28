@@ -45,7 +45,8 @@ INTERFEROGRAM_DIRECTORY = "interferograms"
 UNWRAPPED_DIRECTORY = "unwrapped"
 # dolphin's connected-component labels, one raster per unwrapped interferogram.
 CONNCOMP_SUFFIX = ".unw.conncomp.tif"
-# Written by MintPy's quick_overview step (the pipeline runs it in every mode).
+# Written by MintPy's quick_overview step in mintpy mode; in dolphin mode the pipeline
+# runs only this count of quick_overview (pipeline part mintpy/closure_count).
 CLOSURE_AMBIGUITY_FILE = "numTriNonzeroIntAmbiguity.h5"
 SUBPIXEL_DIRECTORY = "subpixel"
 # Column name -> GeoTIFF written by the pipeline's subpixel step (on dolphin's output grid).
